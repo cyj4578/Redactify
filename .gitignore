@@ -1,0 +1,36 @@
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+.venv*/
+venv/
+env/
+
+# Local test / build outputs
+out/
+dist/
+build/
+*.spec
+*.app/
+*.app
+python/
+
+# Packaged release assets (upload to GitHub Releases, not git)
+*.zip
+release/
+
+# Sensitive outputs
+*_脱敏*
+*_对照表_*
+*.log
+
+# Environment / secrets (never commit real values)
+.env
+*.key
+config_local.py
+
+# Editor / OS
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
