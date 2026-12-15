@@ -104,7 +104,8 @@ py -m PyInstaller --noconfirm --clean --windowed --onefile ^
 
 ## 4. 交付包与发布
 
-`v3.0.0` 的交付包名为 `数据脱敏工具_交付包_Mac+Win_v3.zip`，结构：
+`v3.0.0` 的本地交付包文件名为 `数据脱敏工具_交付包_Mac+Win_v3.zip`；上传到 GitHub Release 后，
+资产名使用 `Redactify-v3.0.0-Mac-Win.zip`（GitHub 会对中文附件名做规范化）。结构：
 
 ```text
 数据脱敏工具_交付包_Mac+Win_v3/

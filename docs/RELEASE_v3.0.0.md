@@ -19,7 +19,7 @@
 
 在本 Release 中上传以下文件（仓库不包含二进制）：
 
-- `数据脱敏工具_交付包_Mac+Win_v3.zip`（约 39 MB）
+- `Redactify-v3.0.0-Mac-Win.zip`（约 39 MB）
   - `01_脚本工具/`：源码、使用说明、假数据
   - `02_免安装程序_Mac/数据脱敏工具.app`：universal2，支持 Intel 与 Apple 芯片
   - `03_免安装程序_Windows/`：自带 Python 运行时的免安装文件夹（Windows 10/11 64 位）
