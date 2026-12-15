@@ -6,6 +6,7 @@
 ![version](https://img.shields.io/badge/version-v3.0.0-blue)
 ![python](https://img.shields.io/badge/python-3.8%2B-3776AB)
 ![platform](https://img.shields.io/badge/platform-macOS%20%7C%20Windows-lightgrey)
+[![license](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
 [简体中文](#简体中文) | [English](#english)
 
@@ -159,6 +160,7 @@ zhangsan@example.com → zhan****@example.com
 data-desensitize-tool/
 ├── README.md
 ├── CHANGELOG.md
+├── LICENSE
 ├── requirements.txt
 ├── desensitize_generic.py   # 核心逻辑 + 命令行
 ├── gui.py                   # Tkinter 图形界面
@@ -211,7 +213,7 @@ python3 -m unittest discover -s tests -v
 ### 版本与许可证
 
 - 当前版本：`v3.0.0`，变更见 [CHANGELOG.md](CHANGELOG.md)。
-- 本仓库尚未附带开源许可证（LICENSE）。公开使用或再分发前，请先确认所在组织的合规要求并补充许可证。
+- 本仓库采用 [MIT License](LICENSE)。
 
 ---
 
@@ -372,6 +374,7 @@ zhangsan@example.com → zhan****@example.com
 data-desensitize-tool/
 ├── README.md
 ├── CHANGELOG.md
+├── LICENSE
 ├── requirements.txt
 ├── desensitize_generic.py   # core logic + CLI
 ├── gui.py                   # Tkinter GUI
@@ -426,5 +429,4 @@ masking, employee-column preservation, cross-sheet token consistency, and manual
 ### Version and license
 
 - Current version: `v3.0.0` — see [CHANGELOG.md](CHANGELOG.md).
-- This repository does not include an open-source LICENSE yet. Confirm your organization's compliance requirements
-  and add a license before public use or redistribution.
+- This repository is licensed under the [MIT License](LICENSE).
