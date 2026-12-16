@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""v3 冒烟测试：使用仓库内假数据验证按 Sheet 勾选、掩码和同源。"""
+"""基础冒烟测试：使用仓库内假数据验证按 Sheet 勾选、掩码和同源。"""
 import sys
 import tempfile
 import unittest
@@ -16,7 +16,7 @@ import desensitize_generic as core  # noqa: E402
 SAMPLE = ROOT / "sample_data" / "示例多Sheet.xlsx"
 
 
-class DesensitizeV3Tests(unittest.TestCase):
+class DesensitizeFileModeTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.info = core.inspect_file(SAMPLE)

@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-数据脱敏工具 v3
-- 选择一个具体文件（.xlsx / .csv）
+数据脱敏工具 v4
+- 选择一个具体文件（.xlsx / .xlsm / .xls / .csv / .tsv）
 - 按 sheet 读取表头，每个 sheet 单独勾选要脱敏的字段
 - 输出到指定文件夹
 - 手机号隐藏中间4位，身份证隐藏后8位，邮箱隐藏 @ 前最后4位
-- 姓名/卡号/ID 等用稳定编号 token，保留同源
+- 姓名/卡号/ID/银行卡/金融账号/物流单号/车牌号等用稳定编号 token，保留同源
 """
 import os
 import queue
@@ -55,7 +55,7 @@ class ScrollableFrame(ttk.Frame):
 class App:
     def __init__(self, root):
         self.root = root
-        self.root.title("数据脱敏工具 v3")
+        self.root.title("数据脱敏工具 v4")
         self.root.geometry("1040x700")
         self.root.minsize(900, 620)
 
@@ -71,7 +71,7 @@ class App:
         self.output_var = tk.StringVar()
         self.keep_mapping_var = tk.BooleanVar(value=False)
         self.open_after_var = tk.BooleanVar(value=True)
-        self.status_var = tk.StringVar(value="请选择要脱敏的 Excel / CSV 文件")
+        self.status_var = tk.StringVar(value="请选择要脱敏的 Excel / CSV / TSV 文件")
         self.busy = False
         self.file_info = None
         self.check_vars = {}       # sheet -> {列号: BooleanVar}
@@ -88,10 +88,10 @@ class App:
 
         header = ttk.Frame(self.root)
         header.pack(fill="x", **pad)
-        ttk.Label(header, text="数据脱敏工具 v3", font=("", 18, "bold")).pack(anchor="w")
+        ttk.Label(header, text="数据脱敏工具 v4", font=("", 18, "bold")).pack(anchor="w")
         ttk.Label(
             header,
-            text="离线运行 · 按文件选择 · 按 Sheet 勾选字段 · 支持多 Sheet · 原文件不改动",
+            text="离线运行 · 支持 xlsx/xlsm/xls/csv/tsv · 按 Sheet 勾选字段 · 原文件不改动",
             foreground="#555555",
         ).pack(anchor="w", pady=(2, 0))
 
@@ -168,7 +168,7 @@ class App:
         frame = ttk.Frame(self.notebook)
         label = ttk.Label(
             frame,
-            text="请选择一个 .xlsx 或 .csv 文件，这里会按 Sheet 显示表头和可勾选的字段。",
+            text="请选择一个 .xlsx / .xlsm / .xls / .csv / .tsv 文件，这里会按 Sheet 显示表头和可勾选的字段。",
             foreground="#777777",
         )
         label.place(relx=0.5, rely=0.4, anchor="center")
@@ -187,9 +187,10 @@ class App:
         path = filedialog.askopenfilename(
             title="选择要脱敏的文件",
             filetypes=[
-                ("Excel / CSV", "*.xlsx *.csv"),
-                ("Excel 工作簿", "*.xlsx"),
-                ("CSV 文件", "*.csv"),
+                ("Excel / CSV / TSV", "*.xlsx *.xlsm *.xls *.csv *.tsv"),
+                ("Excel 工作簿", "*.xlsx *.xlsm"),
+                ("Excel 97-2003", "*.xls"),
+                ("CSV / TSV", "*.csv *.tsv"),
             ],
         )
         if path:
@@ -212,7 +213,10 @@ class App:
         file_path = Path(path)
         self.output_var.set(str(file_path.parent / (file_path.stem + "_脱敏")))
         self._build_tabs(info)
-        self.status_var.set("已读取表头，请确认每个 Sheet 要脱敏的字段")
+        if file_path.suffix.lower() == ".xls":
+            self.status_var.set("已读取表头（.xls 将转为 .xlsx 输出），请确认每个 Sheet 要脱敏的字段")
+        else:
+            self.status_var.set("已读取表头，请确认每个 Sheet 要脱敏的字段")
 
     def choose_output(self):
         current = self.output_var.get().strip()
@@ -346,7 +350,7 @@ class App:
             return
 
         if not dry_run:
-            out_path = Path(output_dir) / (Path(input_file).stem + "_脱敏" + Path(input_file).suffix)
+            out_path = core.output_path_for(input_file, output_dir)
             if out_path.exists():
                 if not messagebox.askyesno("覆盖确认", f"输出文件已存在，是否覆盖？\n\n{out_path}"):
                     return

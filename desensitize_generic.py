@@ -1,22 +1,26 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-通用脱敏脚本 v3
+通用脱敏脚本 v4
 
 推荐入口（GUI / 文件模式）：
   - inspect_file(file) 按 sheet 读取表头和每列类型；
   - run_file(file, output_dir, selections) 只脱敏已勾选的列。
-  - 文件模式支持 .xlsx 和多 sheet；CSV 作为单个 "CSV" sheet。
+  - 文件模式支持 .xlsx / .xlsm / .xls / .csv / .tsv；
+    .xls 读取后统一转为 .xlsx 输出；CSV / TSV 各作为单个 sheet。
 
 掩码规则：
   - 手机号：保留前3位和后4位，中间4位替换为 ****（138****5678）
   - 身份证：保留前10位，后8位替换为 ********
   - 邮箱：保留 @ 和域名，@ 前用户名最后4位替换为 ****
-  - 姓名 / 卡号 / ID / 地址 / 银行卡 / 通用：同值同编号 token
+  - 姓名 / 卡号 / ID / 地址 / 银行卡 / 金融账号 / 物流单号 /
+    车牌号 / 通用：同值同编号 token
+  - 银行/证券/基金/期货/支付等账号列默认按金融账号处理
   - 员工角色列（邀请人/推荐人/咨询人/陪诊人/员工）默认不勾选，可手动勾选
 
-命令行（输入文件走 v3 文件模式，默认勾选自动识别到的敏感列）：
+命令行（输入文件走 v4 文件模式，默认勾选自动识别到的敏感列）：
   python3 desensitize_generic.py 文件.xlsx -o 输出文件夹
+  python3 desensitize_generic.py 文件.xls -o 输出文件夹
   python3 desensitize_generic.py 文件.xlsx -o 输出文件夹 --dry-run
   python3 desensitize_generic.py 文件.xlsx -o 输出文件夹 --keep-mapping
   python3 desensitize_generic.py 文件.xlsx --exclude-cols 用户ID
@@ -33,13 +37,20 @@ from datetime import datetime
 from pathlib import Path
 
 try:
-    from openpyxl import load_workbook
+    from openpyxl import Workbook, load_workbook
     from openpyxl.utils import get_column_letter
 except ImportError:          # 没装 openpyxl 时 txt/csv 仍可用
+    Workbook = None
     load_workbook = None
     get_column_letter = None
 
+try:
+    import xlrd
+except ImportError:          # 没装 xlrd 时仍可处理 xlsx/csv/tsv
+    xlrd = None
+
 TOKEN_RE = re.compile(r"^\[[^\[\]]+_\d+\]$")
+SUPPORTED_FILE_SUFFIXES = {".xlsx", ".xlsm", ".xls", ".csv", ".tsv"}
 
 # ---------------- 规则表 ----------------
 # 顺序敏感：先匹配更具体的规则（如“就诊卡”要排在通用“卡号”之前）
@@ -47,14 +58,23 @@ COLUMN_RULES = [
     ("身份证",   [r"身份证", r"证件号", r"证件号码"]),
     ("就诊卡号", [r"诊疗卡", r"就诊卡", r"客户卡号", r"患者卡号", r"病人卡号",
                   r"医保卡", r"社保卡", r"病历号", r"门诊号", r"住院号", r"病案号"]),
-    ("银行卡",   [r"银行卡", r"银行账号", r"储蓄卡", r"信用卡"]),
+    ("银行卡",   [r"银行卡", r"储蓄卡", r"信用卡", r"借记卡"]),
+    # 证券/基金/期货/支付/银行账号等；列名以“账号/账户”结尾的通用账号也纳入
+    ("金融账号", [r"(账号|帐号|账户|帐户)(号码|号|ID)?$"]),
+    # 物流面单号、快递单号等
+    ("物流单号", [r"运单号", r"快递单号", r"物流单号", r"包裹号", r"面单号",
+                  r"签收单号", r"配送单号", r"发货单号", r"物流订单号"]),
+    ("车牌号",   [r"车牌号", r"车牌", r"车辆号牌"]),
     ("手机号",   [r"手机", r"电话", r"联系方式"]),
     ("邮箱",     [r"邮箱", r"e-?mail"]),
     ("地址",     [r"地址", r"住址"]),
     ("ID",       [r"(用户|客户|会员|患者|病人|医生|员工|就诊人)\s*ID",
                   r"(用户|客户|会员|患者|病人|医生|员工|就诊人)\s*编号",
                   r"user_?id", r"patient_?id", r"member_?id"]),
-    ("姓名",     [r"姓名", r"名字", r"联系人", r"预约人", r"邀请人", r"推荐人", r"咨询人", r"陪诊人"]),
+    ("姓名",     [r"姓名", r"名字", r"联系人", r"预约人", r"邀请人", r"推荐人",
+                  r"咨询人", r"陪诊人", r"收件人", r"收货人", r"寄件人", r"发件人",
+                  r"发货人", r"签收人", r"司机", r"配送员", r"快递员", r"骑手",
+                  r"户名", r"开户名"]),
     ("卡号",     [r"卡号"]),
 ]
 
@@ -102,6 +122,9 @@ def mask_whole(store, counter, kind, value):
         return value
     if isinstance(value, str) and TOKEN_RE.match(value.strip()):
         return value          # 已经是 token，避免二次脱敏
+    if kind == "银行卡":
+        # 同一张卡带/不带空格、短横线，应得到同一个 token
+        value = re.sub(r"[ -]", "", str(value).strip())
     store.hit(kind, counter)
     return store.token(kind, value)
 
@@ -423,8 +446,8 @@ def run(input_path, output_path=None, dry_run=False, keep_mapping=False, exclude
 
 
 def main():
-    ap = argparse.ArgumentParser(description="通用脱敏（v3 文件勾选模式 / 旧目录自动模式）")
-    ap.add_argument("input", help="输入文件（.xlsx/.csv）或输入目录")
+    ap = argparse.ArgumentParser(description="通用脱敏（v4 文件勾选模式 / 旧目录自动模式）")
+    ap.add_argument("input", help="输入文件（.xlsx/.xlsm/.xls/.csv/.tsv）或输入目录")
     ap.add_argument("-o", "--output", default=None, help="输出文件夹")
     ap.add_argument("--dry-run", action="store_true", help="只打印识别结果，不写文件")
     ap.add_argument("--keep-mapping", action="store_true", help="在输出目录外生成对照表（敏感）")
@@ -478,12 +501,13 @@ def main():
 
 
 # ======================================================================
-# v3：按文件 + 按 sheet + 按字段勾选脱敏
+# v4：按文件 + 按 sheet + 按字段勾选脱敏
 # ======================================================================
 
 PHONE_PATTERN = re.compile(r"(?<!\d)1[3-9]\d{9}(?!\d)")
 ID_CARD_PATTERN = re.compile(r"(?<!\d)\d{17}[\dXx](?!\d)")
 EMAIL_PATTERN = re.compile(r"[\w.+-]+@[\w.-]+\.\w+")
+BANK_CARD_PATTERN = re.compile(r"(?<!\d)(?:\d[ -]?){12,18}\d(?!\d)")
 
 KIND_LABELS = {
     "手机号": "手机号 · 隐藏中间4位",
@@ -494,13 +518,17 @@ KIND_LABELS = {
     "ID": "ID · 编号替换",
     "地址": "地址 · 编号替换",
     "银行卡": "银行卡 · 编号替换",
+    "金融账号": "金融账号 · 编号替换",
+    "物流单号": "物流单号 · 编号替换",
+    "车牌号": "车牌号 · 编号替换",
     "卡号": "卡号 · 编号替换",
     "通用": "通用 · 整格编号替换",
 }
 
 # 默认勾选的敏感类型（员工列除外）
 DEFAULT_SELECTED_KINDS = {
-    "手机号", "身份证", "邮箱", "姓名", "就诊卡号", "ID", "地址", "银行卡", "卡号",
+    "手机号", "身份证", "邮箱", "姓名", "就诊卡号", "ID", "地址",
+    "银行卡", "金融账号", "物流单号", "车牌号", "卡号",
 }
 
 
@@ -508,13 +536,50 @@ def _column_letter(index):
     return get_column_letter(index) if get_column_letter else str(index)
 
 
+def _value_text(value):
+    """把单元格值转成稳定文本；整数型浮点不要变成 13800000000.0。"""
+    if isinstance(value, bool):
+        return str(value)
+    if isinstance(value, int):
+        return str(value)
+    if isinstance(value, float) and value.is_integer():
+        return str(int(value))
+    return str(value).strip()
+
+
+def _luhn_valid(digits):
+    total = 0
+    parity = len(digits) % 2
+    for i, ch in enumerate(digits):
+        n = int(ch)
+        if i % 2 == parity:
+            n *= 2
+            if n > 9:
+                n -= 9
+        total += n
+    return total % 10 == 0
+
+
+def is_bank_card_text(value):
+    """判断文本是否像银行卡号：13-19 位数字（可有空格/短横线）+ Luhn 校验。"""
+    text = _value_text(value).strip()
+    if not text or not BANK_CARD_PATTERN.fullmatch(text):
+        return False
+    digits = re.sub(r"[ -]", "", text)
+    if not (13 <= len(digits) <= 19):
+        return False
+    if digits[0] not in "23456":
+        return False
+    return _luhn_valid(digits)
+
+
 def _value_kind(values):
-    """根据样本值判断手机号/身份证/邮箱类型；至少 60% 非空值命中。"""
+    """根据样本值判断手机号/身份证/邮箱/银行卡类型；至少 60% 非空值命中。"""
     vals = []
     for value in values:
         if value is None:
             continue
-        text = str(value).strip()
+        text = _value_text(value)
         if not text or text.startswith("="):
             continue
         vals.append(text)
@@ -528,6 +593,9 @@ def _value_kind(values):
         hits = sum(1 for text in vals if pattern.search(text))
         if hits / len(vals) >= 0.6:
             return kind
+    bank_hits = sum(1 for text in vals if is_bank_card_text(text))
+    if bank_hits / len(vals) >= 0.6:
+        return "银行卡"
     return None
 
 
@@ -589,6 +657,86 @@ def _detect_columns(header, sample_rows):
     return columns
 
 
+def output_suffix_for(input_file):
+    """输出扩展名：.xls 读取后统一转成现代 .xlsx；其他格式保持原扩展名。"""
+    suffix = Path(input_file).suffix.lower()
+    return ".xlsx" if suffix == ".xls" else suffix
+
+
+def output_path_for(input_file, output_dir):
+    input_path = Path(input_file)
+    return Path(output_dir) / (input_path.stem + "_脱敏" + output_suffix_for(input_path))
+
+
+def _xls_cell_value(cell, datemode):
+    if cell.ctype == xlrd.XL_CELL_DATE:
+        try:
+            return xlrd.xldate_as_datetime(cell.value, datemode)
+        except Exception:
+            return cell.value
+    if cell.ctype == xlrd.XL_CELL_BOOLEAN:
+        return bool(cell.value)
+    if cell.ctype == xlrd.XL_CELL_NUMBER:
+        value = cell.value
+        if isinstance(value, float) and value.is_integer():
+            return int(value)
+        return value
+    if cell.ctype in (xlrd.XL_CELL_EMPTY, xlrd.XL_CELL_BLANK):
+        return None
+    if cell.ctype == xlrd.XL_CELL_ERROR:
+        return getattr(xlrd, "error_text_from_code", {}).get(cell.value, "#ERROR")
+    return cell.value
+
+
+def _xls_sheet_state(sheet):
+    return "hidden" if getattr(sheet, "visibility", 0) else "visible"
+
+
+def _read_xls_sheets(path, max_rows=None):
+    """读取 .xls 为普通行列表；xlrd 读出的公式是缓存值，格式不保留。"""
+    if xlrd is None:
+        raise RuntimeError("处理 .xls 需要安装 xlrd（pip install xlrd）")
+    try:
+        book = xlrd.open_workbook(str(path))
+    except Exception as exc:
+        raise ValueError(f"读取 .xls 失败：{exc}") from exc
+
+    sheets = []
+    try:
+        for sheet in book.sheets():
+            row_count = max(sheet.nrows - 1, 0)
+            read_rows = sheet.nrows if max_rows is None else min(sheet.nrows, max_rows)
+            rows = []
+            for r in range(read_rows):
+                rows.append([
+                    _xls_cell_value(sheet.cell(r, c), book.datemode)
+                    for c in range(sheet.ncols)
+                ])
+            sheets.append({
+                "name": sheet.name,
+                "rows": rows,
+                "row_count": row_count,
+                "ncols": sheet.ncols,
+                "state": _xls_sheet_state(sheet),
+            })
+    finally:
+        book.release_resources()
+    return sheets
+
+
+def _write_xlsx_rows(ws, rows):
+    for r, row in enumerate(rows, start=1):
+        for c, value in enumerate(row, start=1):
+            if value is None:
+                continue
+            cell = ws.cell(row=r, column=c, value=value)
+            if isinstance(value, datetime):
+                if value.hour == 0 and value.minute == 0 and value.second == 0 and value.microsecond == 0:
+                    cell.number_format = "yyyy-mm-dd"
+                else:
+                    cell.number_format = "yyyy-mm-dd hh:mm:ss"
+
+
 def inspect_file(input_file):
     """读取文件里的 sheet、表头和每列类型，给 GUI 做勾选项。"""
     path = Path(input_file).expanduser().resolve()
@@ -596,9 +744,9 @@ def inspect_file(input_file):
         raise FileNotFoundError(f"文件不存在：{path}")
     suffix = path.suffix.lower()
 
-    if suffix == ".xlsx":
+    if suffix in (".xlsx", ".xlsm"):
         if load_workbook is None:
-            raise RuntimeError("处理 .xlsx 需要安装 openpyxl（pip install openpyxl）")
+            raise RuntimeError("处理 Excel 需要安装 openpyxl（pip install openpyxl）")
         wb = load_workbook(path, read_only=True, data_only=False)
         sheets = []
         try:
@@ -633,16 +781,37 @@ def inspect_file(input_file):
                 })
         finally:
             wb.close()
-        return {"path": str(path), "format": "xlsx", "sheets": sheets}
+        return {"path": str(path), "format": suffix.lstrip("."), "sheets": sheets}
 
-    if suffix == ".csv":
+    if suffix == ".xls":
+        return {
+            "path": str(path),
+            "format": "xls",
+            "sheets": [
+                {
+                    "name": sheet["name"],
+                    "columns": _detect_columns(
+                        list(sheet["rows"][0]) if sheet["rows"] else [],
+                        sheet["rows"][1:201],
+                    ),
+                    "row_count": sheet["row_count"],
+                    "empty": not sheet["rows"],
+                    "state": sheet["state"],
+                }
+                for sheet in _read_xls_sheets(path, max_rows=201)
+            ],
+        }
+
+    if suffix in (".csv", ".tsv"):
+        delimiter = "," if suffix == ".csv" else "\t"
+        sheet_name = "CSV" if suffix == ".csv" else "TSV"
         with path.open(encoding="utf-8-sig", newline="") as f:
-            reader = csv.reader(f)
+            reader = csv.reader(f, delimiter=delimiter)
             header = next(reader, None)
             if header is None:
                 return {
-                    "path": str(path), "format": "csv",
-                    "sheets": [{"name": "CSV", "columns": [], "row_count": 0,
+                    "path": str(path), "format": suffix.lstrip("."),
+                    "sheets": [{"name": sheet_name, "columns": [], "row_count": 0,
                                 "empty": True, "state": "visible"}],
                 }
             sample = []
@@ -652,9 +821,9 @@ def inspect_file(input_file):
                 if len(sample) < 200:
                     sample.append(row)
         return {
-            "path": str(path), "format": "csv",
+            "path": str(path), "format": suffix.lstrip("."),
             "sheets": [{
-                "name": "CSV",
+                "name": sheet_name,
                 "columns": _detect_columns(header, sample),
                 "row_count": row_count,
                 "empty": False,
@@ -662,7 +831,7 @@ def inspect_file(input_file):
             }],
         }
 
-    raise ValueError("仅支持 .xlsx / .csv 文件")
+    raise ValueError("仅支持 .xlsx / .xlsm / .xls / .csv / .tsv 文件")
 
 
 def _mask_phone_match(match):
@@ -733,20 +902,20 @@ def _apply_selected(value, kind, store, counter):
 def run_file(input_file, output_dir, selections, dry_run=False, keep_mapping=False):
     """按 sheet/列勾选结果脱敏单个文件。
 
-    selections: {sheet_name: [列号, ...]}，列号 1-based；CSV 的 sheet 名为 "CSV"。
-    只替换选中的列，其余列和 sheet 原样保留。
+    selections: {sheet_name: [列号, ...]}，列号 1-based；CSV/TSV 的 sheet 名分别为 "CSV" / "TSV"。
+    只替换选中的列，其余列和 sheet 原样保留。.xls 输入统一输出 .xlsx。
     """
     path = Path(input_file).expanduser().resolve()
     if not path.is_file():
         raise FileNotFoundError(f"文件不存在：{path}")
     suffix = path.suffix.lower()
-    if suffix not in (".xlsx", ".csv"):
-        raise ValueError("仅支持 .xlsx / .csv 文件")
+    if suffix not in SUPPORTED_FILE_SUFFIXES:
+        raise ValueError("仅支持 .xlsx / .xlsm / .xls / .csv / .tsv 文件")
 
     out_dir = Path(output_dir).expanduser().resolve()
     if not dry_run:
         out_dir.mkdir(parents=True, exist_ok=True)
-    out_path = out_dir / (path.stem + "_脱敏" + suffix)
+    out_path = output_path_for(path, out_dir)
     if not dry_run and out_path.resolve() == path:
         raise ValueError("输出文件和输入文件不能是同一个文件")
 
@@ -761,10 +930,10 @@ def run_file(input_file, output_dir, selections, dry_run=False, keep_mapping=Fal
     sheet_reports = []
     skipped_formula = 0
 
-    if suffix == ".xlsx":
+    if suffix in (".xlsx", ".xlsm"):
         if load_workbook is None:
-            raise RuntimeError("处理 .xlsx 需要安装 openpyxl（pip install openpyxl）")
-        wb = load_workbook(path)
+            raise RuntimeError("处理 Excel 需要安装 openpyxl（pip install openpyxl）")
+        wb = load_workbook(path, keep_vba=(suffix == ".xlsm"))
         for ws in wb.worksheets:
             selected = normalized.get(ws.title, set())
             header = [c.value for c in ws[1]] if ws.max_row >= 1 else []
@@ -828,15 +997,83 @@ def run_file(input_file, output_dir, selections, dry_run=False, keep_mapping=Fal
             wb.save(out_path)
         wb.close()
 
+    elif suffix == ".xls":
+        if Workbook is None:
+            raise RuntimeError("处理 .xls 需要安装 openpyxl（用于输出 .xlsx）")
+        xls_sheets = _read_xls_sheets(path)
+        out_wb = Workbook()
+        out_wb.remove(out_wb.active)
+
+        for sheet in xls_sheets:
+            name = sheet["name"]
+            rows = sheet["rows"]
+            header = rows[0] if rows else []
+            selected = normalized.get(name, set())
+            ws = out_wb.create_sheet(title=name)
+            if sheet["state"] == "hidden":
+                ws.sheet_state = "hidden"
+
+            if not selected:
+                sheet_reports.append({
+                    "工作表": name,
+                    "已选脱敏列": [],
+                    "替换统计": {},
+                })
+                _write_xlsx_rows(ws, rows)
+                continue
+
+            columns = _detect_columns(list(header), rows[1:201])
+            kind_by_index = {c["index"]: c["kind"] for c in columns}
+            info_by_index = {c["index"]: c for c in columns}
+            selected_info = []
+            for idx in sorted(selected):
+                info = info_by_index.get(idx)
+                selected_info.append({
+                    "列号": idx,
+                    "列名": info["header"] if info else "（未识别列）",
+                    "类型": info["kind"] if info else "通用",
+                    "方式": info["label"] if info else KIND_LABELS["通用"],
+                })
+
+            counter = {}
+            masked_rows = []
+            if rows:
+                masked_rows.append(list(header))
+            for row in rows[1:]:
+                new_row = list(row)
+                for i, value in enumerate(row, start=1):
+                    if i not in selected or value is None:
+                        continue
+                    if isinstance(value, str) and value.startswith("="):
+                        skipped_formula += 1
+                        continue
+                    kind = kind_by_index.get(i, "通用")
+                    new_value = _apply_selected(value, kind, store, counter)
+                    if new_value != value:
+                        new_row[i - 1] = new_value
+                masked_rows.append(new_row)
+
+            _write_xlsx_rows(ws, masked_rows)
+            sheet_reports.append({
+                "工作表": name,
+                "已选脱敏列": selected_info,
+                "替换统计": counter,
+            })
+
+        if not dry_run:
+            out_wb.save(out_path)
+
     else:
+        sheet_name = "CSV" if suffix == ".csv" else "TSV"
+        delimiter = "," if suffix == ".csv" else "\t"
         with path.open(encoding="utf-8-sig", newline="") as f:
-            rows = list(csv.reader(f))
+            rows = list(csv.reader(f, delimiter=delimiter))
         if not rows:
-            raise ValueError("CSV 文件为空")
+            raise ValueError(f"{sheet_name} 文件为空")
         header = rows[0]
-        selected = normalized.get("CSV", set())
+        selected = normalized.get(sheet_name, set())
         if not selected:
-            raise ValueError("CSV 没有勾选任何字段")
+            raise ValueError(f"{sheet_name} 没有勾选任何字段")
         columns = _detect_columns(header, rows[1:201])
         kind_by_index = {c["index"]: c["kind"] for c in columns}
         info_by_index = {c["index"]: c for c in columns}
@@ -865,9 +1102,9 @@ def run_file(input_file, output_dir, selections, dry_run=False, keep_mapping=Fal
 
         if not dry_run:
             with out_path.open("w", encoding="utf-8-sig", newline="") as f:
-                csv.writer(f).writerows(rows)
+                csv.writer(f, delimiter=delimiter).writerows(rows)
         sheet_reports.append({
-            "工作表": "CSV",
+            "工作表": sheet_name,
             "已选脱敏列": selected_info,
             "替换统计": counter,
         })
@@ -884,10 +1121,12 @@ def run_file(input_file, output_dir, selections, dry_run=False, keep_mapping=Fal
         )
 
     report = {
-        "版本": "v3",
+        "版本": "v4",
         "生成时间": datetime.now().isoformat(timespec="seconds"),
         "输入文件": str(path),
+        "输入格式": suffix.lstrip("."),
         "输出文件": str(out_path),
+        "输出格式": out_path.suffix.lstrip("."),
         "工作表": sheet_reports,
         "汇总": {
             "替换次数": store.counts,
@@ -908,9 +1147,15 @@ def run_file(input_file, output_dir, selections, dry_run=False, keep_mapping=Fal
             "手机号": "保留前3位和后4位，中间4位替换为****",
             "身份证": "保留前10位，后8位替换为********",
             "邮箱": "保留@及域名，@前用户名最后4位替换为****",
-            "姓名/卡号/ID/地址/银行卡/通用": "同值同编号 token",
+            "姓名/卡号/ID/地址/银行卡/金融账号/物流单号/车牌号/通用": "同值同编号 token",
+            "银行卡自动识别": "13-19位数字（可含空格/短横线）+ Luhn 校验",
         },
     }
+    if suffix == ".xls":
+        report["格式说明"] = (
+            "输入为 .xls，输出为 .xlsx；读取的是 .xls 的单元格值（公式为缓存值），"
+            "不保留原格式、图片、图表等 Excel 元素。"
+        )
     if not dry_run:
         (out_dir / (path.stem + "_脱敏_报告.json")).write_text(
             json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8"
